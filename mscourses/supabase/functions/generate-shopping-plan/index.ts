@@ -471,8 +471,8 @@ Format JSON strict attendu :
 }`;
 
     const CANDIDATE_MODELS = [
-      { name: "gemini-3.6-flash", timeoutMs: 45000 },
-      { name: "gemini-3.8-flash", timeoutMs: 45000 },
+      { name: "gemini-3.6-flash", timeoutMs: 90000 },
+      { name: "gemini-3.8-flash", timeoutMs: 90000 },
     ];
 
     let geminiData: GeminiGenerateResponse | null = null;

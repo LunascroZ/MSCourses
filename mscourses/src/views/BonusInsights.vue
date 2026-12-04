@@ -252,7 +252,7 @@
       </div>
     </div>
 
-    <!-- MODALE CONFIGURATION GÉNÉRATION IA -->
+    <!-- MODALE CONFIGURATION GÉNÉRATION IA + OPTIONS AVANCÉES -->
     <div v-if="showGenModal" class="modal-overlay" @click.self="showGenModal = false">
       <div class="modal-sheet">
         <div class="modal-head">
@@ -305,6 +305,92 @@
             >
               {{ n }} recettes
             </button>
+          </div>
+        </div>
+
+        <!-- Accordéon Options Avancées -->
+        <div class="adv-box">
+          <button
+            type="button"
+            class="adv-toggle"
+            @click="showAdvancedGen = !showAdvancedGen"
+          >
+            <span>
+              ⚙️ Options avancées
+              <strong v-if="hasActiveAdvancedOptions" class="adv-dot">• Actif</strong>
+            </span>
+            <span>{{ showAdvancedGen ? '▲' : '▼' }}</span>
+          </button>
+
+          <div v-if="showAdvancedGen" class="adv-content">
+            <div class="gen-group">
+              <div class="sub-head">
+                <label>Cible Kcal / portion (optionnel)</label>
+                <button
+                  v-if="genConfig.maxKcal"
+                  type="button"
+                  class="mini-clear-btn"
+                  @click="genConfig.maxKcal = null"
+                >
+                  Effacer
+                </button>
+              </div>
+
+              <div class="kcal-presets">
+                <button
+                  v-for="preset in [450, 600, 750]"
+                  :key="preset"
+                  type="button"
+                  class="preset-pill"
+                  :class="{ active: genConfig.maxKcal === preset }"
+                  @click="genConfig.maxKcal = preset"
+                >
+                  {{ preset }} kcal
+                </button>
+              </div>
+
+              <div class="field-row-2">
+                <input
+                  v-model.number="genConfig.maxKcal"
+                  type="number"
+                  min="100"
+                  max="2000"
+                  step="10"
+                  placeholder="Ex: 600 kcal"
+                  class="modal-input"
+                />
+                <select v-model.number="genConfig.kcalTolerance" class="modal-input">
+                  <option :value="5">Tolérance ± 5 %</option>
+                  <option :value="10">Tolérance ± 10 %</option>
+                  <option :value="15">Tolérance ± 15 %</option>
+                  <option :value="20">Tolérance ± 20 %</option>
+                </select>
+              </div>
+
+              <p v-if="kcalRangePreview" class="kcal-hint">
+                🎯 Fourchette visée : <strong>{{ kcalRangePreview }}</strong>
+              </p>
+            </div>
+
+            <div class="gen-group">
+              <div class="sub-head">
+                <label>Commentaire / Consigne libre</label>
+                <button
+                  v-if="genConfig.customPrompt"
+                  type="button"
+                  class="mini-clear-btn"
+                  @click="genConfig.customPrompt = ''"
+                >
+                  Effacer
+                </button>
+              </div>
+              <textarea
+                v-model="genConfig.customPrompt"
+                rows="2"
+                placeholder="Ex: Utilise la machine à glace Dolci, inspiration asiatique, sans crème fraîche..."
+                class="modal-textarea"
+              ></textarea>
+            </div>
           </div>
         </div>
 
@@ -562,6 +648,7 @@ const isGenerating = ref(false)
 const isActionBusy = ref(false)
 const selectedRecipe = ref(null)
 const showGenModal = ref(false)
+const showAdvancedGen = ref(false)
 const likedSearch = ref('')
 const likedFilter = ref('ALL')
 const toastMsg = ref('')
@@ -590,6 +677,22 @@ const genConfig = ref({
   taste: 'Salé',
   vibe: 'Gourmande',
   count: 15,
+  maxKcal: null,
+  kcalTolerance: 10,
+  customPrompt: '',
+})
+
+const hasActiveAdvancedOptions = computed(() =>
+  Boolean((genConfig.value.maxKcal && genConfig.value.maxKcal > 0) || genConfig.value.customPrompt?.trim())
+)
+
+const kcalRangePreview = computed(() => {
+  const target = Number(genConfig.value.maxKcal)
+  if (!target || target <= 0) return ''
+  const tol = Number(genConfig.value.kcalTolerance) || 0
+  const minVal = Math.round(target * (1 - tol / 100))
+  const maxVal = Math.round(target * (1 + tol / 100))
+  return `${minVal} – ${maxVal} kcal`
 })
 
 const tasteOptions = [
@@ -896,7 +999,6 @@ const missingForSelected = computed(() =>
   selectedAnalysis.value.filter(i => i.status !== 'ok')
 )
 
-// Parsing des macros pour pré-remplir le formulaire d'édition
 const parseMacrosString = (macrosStr) => {
   const str = String(macrosStr || '')
   const extract = (regex) => {
@@ -1077,6 +1179,9 @@ const generateMoreRecipes = async () => {
         taste: genConfig.value.taste,
         vibe: genConfig.value.vibe,
         count: genConfig.value.count,
+        max_kcal: genConfig.value.maxKcal || null,
+        kcal_tolerance: genConfig.value.kcalTolerance,
+        custom_prompt: genConfig.value.customPrompt.trim(),
       },
     })
 
@@ -1535,6 +1640,96 @@ onMounted(fetchAll)
   font-size: 0.7rem;
   color: var(--text-light);
   opacity: 0.75;
+}
+
+/* Options avancées génération IA */
+.adv-box {
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  background-color: var(--input-bg);
+  overflow: hidden;
+}
+
+.adv-toggle {
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-main);
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.adv-dot {
+  color: var(--primary);
+  margin-left: 6px;
+  font-size: 0.72rem;
+}
+
+.adv-content {
+  padding: 10px 12px 12px;
+  border-top: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.kcal-presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.preset-pill {
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background-color: var(--card-bg);
+  color: var(--text-light);
+  font-size: 0.74rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.preset-pill.active {
+  background-color: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+
+.kcal-hint {
+  font-size: 0.74rem;
+  color: var(--success);
+}
+
+.mini-clear-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-light);
+  font-size: 0.7rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.modal-textarea {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background-color: var(--card-bg);
+  color: var(--text-main);
+  font-size: 0.8rem;
+  font-family: inherit;
+  resize: vertical;
+}
+
+.modal-textarea:focus {
+  outline: none;
+  border-color: var(--primary);
 }
 
 /* Liste Gardées & Refusées */

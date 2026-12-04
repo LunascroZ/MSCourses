@@ -16,6 +16,80 @@ interface GeminiGenerateResponse {
   }>;
 }
 
+// Parseur résilient : évite les crashs "Unexpected string" ou troncature sur les gros lots
+function safeParseRecipesJson(raw: string): any[] {
+  let cleaned = (raw || "").trim();
+
+  // Retire d'éventuels blocs ```json ... ```
+  cleaned = cleaned.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "").trim();
+
+  // Isoler l'objet JSON principal si du texte entoure les accolades
+  const firstBrace = cleaned.indexOf("{");
+  const lastBrace = cleaned.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    cleaned = cleaned.slice(firstBrace, lastBrace + 1);
+  }
+
+  // Tentative 1 : parse direct (avec nettoyage des virgules traînantes)
+  try {
+    const noTrailingCommas = cleaned.replace(/,\s*([}\]])/g, "$1");
+    const parsed = JSON.parse(noTrailingCommas);
+    if (Array.isArray(parsed?.recipes)) return parsed.recipes;
+  } catch {
+    // On passe au mode récupération par objet individuel
+  }
+
+  // Tentative 2 : extraction recette par recette si le tableau a été tronqué ou mal échappé
+  const recipesStart = cleaned.indexOf('"recipes"');
+  const arrayStart = recipesStart !== -1 ? cleaned.indexOf("[", recipesStart) : cleaned.indexOf("[");
+  if (arrayStart === -1) return [];
+
+  const recovered: any[] = [];
+  let depth = 0;
+  let inString = false;
+  let escapeNext = false;
+  let objStart = -1;
+
+  for (let i = arrayStart + 1; i < cleaned.length; i++) {
+    const ch = cleaned[i];
+
+    if (escapeNext) {
+      escapeNext = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escapeNext = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (inString) continue;
+
+    if (ch === "{") {
+      if (depth === 0) objStart = i;
+      depth++;
+    } else if (ch === "}") {
+      depth--;
+      if (depth === 0 && objStart !== -1) {
+        const candidateStr = cleaned.slice(objStart, i + 1).replace(/,\s*([}\]])/g, "$1");
+        try {
+          const item = JSON.parse(candidateStr);
+          if (item && typeof item.title === "string") {
+            recovered.push(item);
+          }
+        } catch {
+          // Ignore uniquement l'objet corrompu
+        }
+        objStart = -1;
+      }
+    }
+  }
+
+  return recovered;
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -32,7 +106,10 @@ serve(async (req: Request) => {
 
     let taste = "Mix";
     let vibe = "Gourmande";
-    let count = 15;
+    let count = 12;
+    let maxKcal: number | null = null;
+    let kcalTolerance = 10;
+    let customPrompt = "";
 
     try {
       const body = await req.json();
@@ -43,6 +120,21 @@ serve(async (req: Request) => {
         if (Number.isFinite(parsedCount)) {
           count = Math.min(20, Math.max(5, Math.round(parsedCount)));
         }
+      }
+      if (body?.max_kcal !== null && body?.max_kcal !== undefined && body?.max_kcal !== "") {
+        const parsedKcal = Number(body.max_kcal);
+        if (Number.isFinite(parsedKcal) && parsedKcal > 0) {
+          maxKcal = Math.round(parsedKcal);
+        }
+      }
+      if (body?.kcal_tolerance !== null && body?.kcal_tolerance !== undefined) {
+        const parsedTol = Number(body.kcal_tolerance);
+        if (Number.isFinite(parsedTol) && parsedTol >= 0) {
+          kcalTolerance = Math.min(50, Math.round(parsedTol));
+        }
+      }
+      if (body?.custom_prompt) {
+        customPrompt = String(body.custom_prompt).trim();
       }
     } catch {
       // Valeurs par défaut
@@ -67,6 +159,17 @@ serve(async (req: Request) => {
 
     const isCutMode = vibe.toLowerCase().includes("sèche");
 
+    let kcalConstraintBlock = "";
+    if (maxKcal) {
+      const minBound = Math.round(maxKcal * (1 - kcalTolerance / 100));
+      const maxBound = Math.round(maxKcal * (1 + kcalTolerance / 100));
+      kcalConstraintBlock = `- CONTRAINTE CALORIQUE STRICTE : Chaque recette DOIT viser environ ${maxKcal} kcal par portion, avec une tolérance autorisée de ±${kcalTolerance}% (soit impérativement entre ${minBound} kcal et ${maxBound} kcal par portion). Ajuste les quantités d'ingrédients pour respecter cette fourchette.`;
+    }
+
+    const customNoteBlock = customPrompt
+      ? `- CONSIGNE SPÉCIALE UTILISATEUR (PRIORITAIRE) : "${customPrompt}"`
+      : "";
+
     const systemInstruction = `Tu es le chef créatif de Matthew (MSCourses) pour un foyer de 2 personnes.
 
 APPAREILS DISPONIBLES EN CUISINE :
@@ -81,11 +184,14 @@ Exploite intelligemment ces appareils selon les recettes et indique toujours les
 
 PHILOSOPHIE & CONTRAINTES :
 - ${isCutMode ? "Objectif demandé : Recettes adaptées à la SÈCHE (riches en protéines, calories maîtrisées)." : "Objectif général : Recettes PLAISIR & WEEK-END variées et créatives (pas limitées à un régime de sèche)."}
+${kcalConstraintBlock}
+${customNoteBlock}
 - DÉCOUVERTE AVANT TOUT : Ne te limite SURTOUT PAS au stock actuel. Propose des plats variés, des cuisines du monde et de vraies découvertes.
 - EXCLUSION STRICTE : JAMAIS de beurre de cacahuète (peanut butter).
 - MÉMOIRE : Inspire-toi du style des recettes LIKÉES, bannis le style des recettes DISLIKÉES, et ne répète JAMAIS un titre déjà proposé.
-- INGRÉDIENTS PRÉCIS : Utilise des noms simples pour la corrélation stock ("Filet de poulet", "Oeuf", "Farine", "Lait demi-écrémé", "Riz Basmati") ET ajoute un champ "note" utile dès que nécessaire (ex: "surgelées, incorporer encore gelées", "à décongeler au frigo", "frais", "coupé en dés", "température ambiante").
-- ÉTAPES STRUCTURÉES : Découpe la préparation en 3 à 5 étapes claires avec durée, appareil/température si applicable, et instructions concrètes.
+- FORMATAGE JSON STRICT : N'utilise JAMAIS de guillemets doubles (") à l'intérieur des textes (utilise des apostrophes ' ou des guillemets français « ») afin de garantir un JSON 100% valide.
+- INGRÉDIENTS PRÉCIS : Utilise des noms simples pour la corrélation stock ("Filet de poulet", "Oeuf", "Farine", "Lait demi-écrémé", "Riz Basmati") ET ajoute un champ "note" utile dès que nécessaire (ex: "surgelées, incorporer encore gelées", "à décongeler au frigo", "frais", "coupé en dés").
+- ÉTAPES STRUCTURÉES & DÉTAILLÉES : Découpe la préparation en 4 à 6 étapes chronologiques bien détaillées (1. Mise en place / découpe précise, 2. Préchauffage / préparation des appareils ou sauces, 3. Cuisson principale avec températures exactes et repères visuels, 4. Finition / dressage / astuce de chef). Chaque étape doit contenir 2 à 3 phrases concrètes et pédagogiques (jamais expédié en 2 étapes).
 
 Réponds UNIQUEMENT en JSON valide respectant strictement le schéma demandé.`;
 
@@ -93,8 +199,10 @@ Réponds UNIQUEMENT en JSON valide respectant strictement le schéma demandé.`;
 - Type : ${taste} (si "Salé" : 100% salé ; si "Sucré" : 100% sucré/desserts/glaces Dolci/goûters ; si "Mix" : mélange équilibré salé + sucré)
 - Envie / Ambiance : ${vibe}
 - Nombre exact de recettes à générer : ${count}
+${maxKcal ? `- Cible calorique : ${maxKcal} kcal (±${kcalTolerance}%) par portion` : ""}
+${customPrompt ? `- Commentaire / Envie précise : ${customPrompt}` : ""}
 
-STOCK ACTUEL (indicatif uniquement, ne te limite pas à cette liste) :
+STOCK ACTUEL (indicatif uniquement, ne te restreins pas à cette liste) :
 ${stockList || "Non renseigné"}
 
 RECETTES LIKÉES :
@@ -120,11 +228,12 @@ Génère exactement ${count} nouvelles recettes originales au format JSON :
       ],
       "steps_detail": [
         {
-          "title": "Préchauffage & Préparation",
+          "title": "Préparation & Découpe",
           "duration": "5 min",
-          "appliance": "Airfryer 180°C",
-          "detail": "Préchauffe l'Airfryer à 180°C pendant 3 min. Coupe le poulet en dés réguliers et enrobe d'épices."
+          "appliance": "Plan de travail",
+          "detail": "Décris précisément la taille de découpe, l'assaisonnement et la préparation avant cuisson en 2 à 3 phrases claires."
         }
+      ]
       ]
     }
   ]
@@ -133,22 +242,22 @@ Génère exactement ${count} nouvelles recettes originales au format JSON :
     const CANDIDATE_MODELS = [
       {
         name: "gemini-3.6-flash",
-        timeoutMs: 42000,
+        timeoutMs: 65000,
         generationConfig: {
           temperature: 0.85,
-          maxOutputTokens: 8192,
+          maxOutputTokens: 16384,
           responseMimeType: "application/json",
-          thinkingConfig: { thinkingLevel: "low" },
+          thinkingConfig: { thinkingLevel: "none" },
         },
       },
       {
         name: "gemini-3.8-flash",
-        timeoutMs: 38000,
+        timeoutMs: 65000,
         generationConfig: {
           temperature: 0.85,
-          maxOutputTokens: 8192,
+          maxOutputTokens: 16384,
           responseMimeType: "application/json",
-          thinkingConfig: { thinkingLevel: "low" },
+          thinkingConfig: { thinkingLevel: "none" },
         },
       },
     ];
@@ -203,11 +312,10 @@ Génère exactement ${count} nouvelles recettes originales au format JSON :
       throw new Error("Réponse vide renvoyée par Gemini.");
     }
 
-    const parsed = JSON.parse(rawText);
-    const generated = Array.isArray(parsed?.recipes) ? parsed.recipes : [];
+    const generated = safeParseRecipesJson(rawText);
 
     if (generated.length === 0) {
-      throw new Error("Aucune recette générée dans le JSON.");
+      throw new Error("Aucune recette valide n'a pu être extraite de la réponse Gemini.");
     }
 
     const rowsToInsert = generated.map((r: any) => {
