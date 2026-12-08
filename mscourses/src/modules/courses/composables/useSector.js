@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import { supabase } from '../supabase.js'
+import { supabase } from '../../../core/supabase.js'
 
 export const SECTORS = [
   { value: 'Thionville/Terville', label: 'Thionville / Terville', short: '57 • Semaine' },
