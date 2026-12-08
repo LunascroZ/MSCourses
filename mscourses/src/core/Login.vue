@@ -57,8 +57,8 @@
 
 <script setup>
 import { ref } from 'vue'
-import { supabase } from '../supabase'
-import { useTheme } from '../composables/useTheme'
+import { supabase } from './supabase'
+import { useTheme } from './composables/useTheme'
 
 const { isDarkMode, toggleTheme } = useTheme()
 

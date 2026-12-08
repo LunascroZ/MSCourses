@@ -321,7 +321,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { supabase } from '../supabase'
+import { supabase } from '../../../core/supabase'
 
 const router = useRouter()
 const inventory = ref([])
@@ -606,7 +606,7 @@ const exportUrgentsToDraft = async () => {
     if (insErr) throw insErr
 
     showToast(`${toInsert.length} article(s) urgent(s) exporté(s) → Brouillon`)
-    setTimeout(() => router.push('/draft'), 700)
+    setTimeout(() => router.push('/courses/draft'), 700)
   } catch (err) {
     console.error('Erreur export urgents:', err)
     showToast(`Erreur : ${err?.message || err}`, 'error')

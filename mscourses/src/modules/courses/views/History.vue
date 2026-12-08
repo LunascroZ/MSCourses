@@ -123,7 +123,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { supabase } from '../supabase'
+import { supabase } from '../../../core/supabase'
 
 const history = ref([])
 const isLoading = ref(false)

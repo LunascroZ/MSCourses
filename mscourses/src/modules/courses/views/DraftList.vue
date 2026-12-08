@@ -181,7 +181,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { supabase } from '../supabase'
+import { supabase } from '../../../core/supabase'
 import { useSector } from '../composables/useSector'
 
 const router = useRouter()
@@ -335,7 +335,7 @@ const optimizeWithGemini = async () => {
     }
     showToast('Erreur Gemini : ' + errMsg, 'error')
   } else {
-    router.push('/shopping')
+    router.push('/courses/shopping')
   }
 }
 const weeklyNote = ref(localStorage.getItem('mscourses_weekly_note') || '')

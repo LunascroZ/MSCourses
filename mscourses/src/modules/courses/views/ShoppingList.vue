@@ -384,7 +384,7 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { supabase } from '../supabase'
+import { supabase } from '../../../core/supabase'
 
 const shoppingList = ref([])
 const brief = ref(null)
