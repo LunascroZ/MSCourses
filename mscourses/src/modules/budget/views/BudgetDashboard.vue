@@ -1,5 +1,24 @@
 <template>
   <div class="budget-page">
+    <!-- Toast sauvegarde -->
+    <Transition name="fade">
+      <div v-if="saveStatus" class="save-toast">{{ saveStatus }}</div>
+    </Transition>
+
+    <!-- Sélecteur de profil -->
+    <div class="profile-switcher">
+      <button
+        v-for="p in BUDGET_PROFILES"
+        :key="p.id"
+        type="button"
+        class="profile-btn"
+        :class="{ active: activeProfile === p.id }"
+        @click="setProfile(p.id)"
+      >
+        {{ p.label }}
+      </button>
+    </div>
+
     <!-- Sélecteur de mois -->
     <div class="month-bar card">
       <button type="button" class="nav-btn" @click="shiftMonth(-1)">
@@ -42,7 +61,7 @@
 
     <!-- Dashboard du mois actif -->
     <template v-else>
-    <div v-if="missingCategoriesCount > 0" class="card sync-banner">
+      <div v-if="missingCategoriesCount > 0" class="card sync-banner">
         <span>
           {{ missingCategoriesCount }} nouvelle{{ missingCategoriesCount > 1 ? 's' : '' }}
           catégorie{{ missingCategoriesCount > 1 ? 's' : '' }} à ajouter à ce mois.
@@ -51,6 +70,7 @@
           Synchroniser
         </button>
       </div>
+
       <!-- Cartes KPI -->
       <div class="kpi-grid">
         <div class="card kpi-card">
@@ -92,10 +112,7 @@
           <div v-for="entry in group.items" :key="entry.id" class="entry-item">
             <div class="entry-top">
               <span class="entry-name">{{ entry.category?.name }}</span>
-              <span
-                class="entry-delta"
-                :class="getDeltaClass(entry)"
-              >
+              <span class="entry-delta" :class="getDeltaClass(entry)">
                 {{ getDeltaLabel(entry) }}
               </span>
             </div>
@@ -120,22 +137,55 @@
                 />
               </label>
 
-              <label class="mini-field">
+              <div class="mini-field">
                 <span>Réel</span>
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  :value="entry.actual_amount"
-                  @change="updateEntry(entry.id, { actual_amount: $event.target.value })"
-                />
-              </label>
+                <div class="actual-row">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    :value="entry.actual_amount"
+                    @change="updateEntry(entry.id, { actual_amount: $event.target.value })"
+                  />
+                  <button
+                    type="button"
+                    class="btn-quick-add"
+                    :class="{ active: quickAddId === entry.id }"
+                    @click="toggleQuickAdd(entry.id)"
+                    title="Ajouter un montant au total"
+                  >
+                    <Plus :size="16" />
+                  </button>
+                </div>
+              </div>
             </div>
+
+            <!-- Mini champ d'addition rapide -->
+            <form
+              v-if="quickAddId === entry.id"
+              class="quick-add-bar"
+              @submit.prevent="submitQuickAdd(entry.id)"
+            >
+              <input
+                v-model="quickAddValue"
+                type="number"
+                step="0.01"
+                class="quick-input"
+                placeholder="Montant à ajouter (ex: 45.50)"
+                autofocus
+              />
+              <button type="submit" class="btn-quick-confirm">
+                <Check :size="16" /> Ajouter
+              </button>
+              <button type="button" class="btn-quick-cancel" @click="quickAddId = null">
+                <X :size="16" />
+              </button>
+            </form>
           </div>
         </div>
       </div>
 
-      <!-- Soldes & Notes du mois -->
+      <!-- Soldes, cohérence & notes -->
       <div class="card meta-card">
         <div class="meta-row">
           <label class="mini-field">
@@ -163,6 +213,37 @@
           </label>
         </div>
 
+        <!-- Contrôle de cohérence du solde -->
+        <div class="balance-check">
+          <div>
+            <span class="check-lbl">Solde théorique fin de mois :</span>
+            <strong>{{ formatEuro(totals.theoreticalEndingBalance) }}</strong>
+          </div>
+          <span
+            v-if="totals.balanceGap !== null"
+            class="gap-badge"
+            :class="Math.abs(totals.balanceGap) < 0.01 ? 'gap-ok' : 'gap-warn'"
+          >
+            {{
+              Math.abs(totals.balanceGap) < 0.01
+                ? 'Cohérent ✓'
+                : `Écart : ${totals.balanceGap > 0 ? '+' : ''}${formatEuro(totals.balanceGap)}`
+            }}
+          </span>
+        </div>
+
+        <label class="mini-field">
+          <span>Entrée d'argent non prévue (€)</span>
+          <input
+            type="number"
+            step="0.01"
+            min="0"
+            placeholder="Ex: vente, remboursement, prime..."
+            :value="currentMonthData.unexpected_income ?? 0"
+            @change="updateMonthMeta({ unexpected_income: Number($event.target.value || 0) })"
+          />
+        </label>
+
         <label class="mini-field">
           <span>Notes du mois (événements exceptionnels)</span>
           <textarea
@@ -180,25 +261,32 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, Plus, Check, X } from 'lucide-vue-next'
 import { useBudget } from '../composables/useBudget'
 
 const {
+  BUDGET_PROFILES,
+  activeProfile,
+  setProfile,
   categories,
   currentMonthKey,
   currentMonthData,
   entries,
   loading,
+  saveStatus,
   totals,
   loadMonth,
   initMonth,
   updateMonthMeta,
   updateEntry,
+  addToEntryActual,
   formatEuro,
   formatMonthLabel,
 } = useBudget()
 
 const initBalance = ref(0)
+const quickAddId = ref(null)
+const quickAddValue = ref('')
 
 const GROUPS = [
   { type: 'income', label: 'Revenus' },
@@ -213,24 +301,42 @@ const groupedEntries = computed(() =>
   })).filter((g) => g.items.length > 0)
 )
 
-const shiftMonth = (delta) => {
-  const [y, m] = currentMonthKey.value.split('-').map(Number)
-  const d = new Date(y, m - 1 + delta, 1)
-  const nextKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-  loadMonth(nextKey)
-}
-
-const handleInitMonth = () => {
-  initMonth(currentMonthKey.value, initBalance.value)
-}
 const missingCategoriesCount = computed(() => {
   if (!currentMonthData.value) return 0
   const existingIds = new Set(entries.value.map((e) => e.category_id))
   return categories.value.filter((c) => !existingIds.has(c.id)).length
 })
 
+const shiftMonth = (delta) => {
+  const [y, m] = currentMonthKey.value.split('-').map(Number)
+  const d = new Date(y, m - 1 + delta, 1)
+  const nextKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+  quickAddId.value = null
+  loadMonth(nextKey)
+}
+
+const handleInitMonth = () => {
+  initMonth(currentMonthKey.value, initBalance.value)
+}
+
 const handleSyncCategories = () => {
   initMonth(currentMonthKey.value, currentMonthData.value?.starting_balance ?? 0)
+}
+
+const toggleQuickAdd = (entryId) => {
+  if (quickAddId.value === entryId) {
+    quickAddId.value = null
+  } else {
+    quickAddId.value = entryId
+    quickAddValue.value = ''
+  }
+}
+
+const submitQuickAdd = async (entryId) => {
+  if (quickAddValue.value === '' || quickAddValue.value === null) return
+  await addToEntryActual(entryId, quickAddValue.value)
+  quickAddValue.value = ''
+  quickAddId.value = null
 }
 
 const getProgressWidth = (entry) => {
@@ -278,6 +384,57 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.save-toast {
+  position: fixed;
+  top: calc(66px + env(safe-area-inset-top));
+  right: 16px;
+  z-index: 60;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background-color: var(--success);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  box-shadow: var(--shadow);
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.profile-switcher {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+}
+
+.profile-btn {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: var(--text-light);
+  font-weight: 700;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.profile-btn.active {
+  background-color: var(--primary);
+  color: #ffffff;
 }
 
 .card {
@@ -338,6 +495,28 @@ onMounted(() => {
   border-radius: 10px;
   background-color: var(--primary-soft);
   font-size: 0.85rem;
+}
+
+.sync-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.84rem;
+  border-color: var(--primary);
+  background-color: var(--primary-soft);
+}
+
+.btn-sync {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: none;
+  background-color: var(--primary);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.8rem;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 
 .field-label {
@@ -505,6 +684,83 @@ onMounted(() => {
   gap: 8px;
 }
 
+.actual-row {
+  display: flex;
+  gap: 6px;
+}
+
+.actual-row input {
+  min-width: 0;
+  flex: 1;
+}
+
+.btn-quick-add {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background-color: var(--primary-soft);
+  color: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.btn-quick-add.active {
+  background-color: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+}
+
+.quick-add-bar {
+  display: flex;
+  gap: 6px;
+  margin-top: 2px;
+  padding: 8px;
+  border-radius: 10px;
+  background-color: var(--surface-elevated);
+  border: 1px solid var(--border-color);
+}
+
+.quick-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background-color: var(--card-bg);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.btn-quick-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: none;
+  background-color: var(--primary);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.btn-quick-cancel {
+  width: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background-color: var(--card-bg);
+  color: var(--text-light);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
 .mini-field {
   display: flex;
   flex-direction: column;
@@ -537,25 +793,39 @@ onMounted(() => {
   grid-template-columns: 1fr 1fr;
   gap: 8px;
 }
-.sync-banner {
+
+.balance-check {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  font-size: 0.84rem;
-  border-color: var(--primary);
-  background-color: var(--primary-soft);
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background-color: var(--surface-elevated);
+  border: 1px solid var(--border-color);
+  font-size: 0.8rem;
 }
 
-.btn-sync {
-  padding: 7px 12px;
-  border-radius: 8px;
-  border: none;
-  background-color: var(--primary);
-  color: #ffffff;
+.check-lbl {
+  color: var(--text-light);
+  margin-right: 4px;
+}
+
+.gap-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
   font-weight: 700;
-  font-size: 0.8rem;
-  cursor: pointer;
-  flex-shrink: 0;
+}
+
+.gap-ok {
+  background-color: rgba(16, 185, 129, 0.14);
+  color: var(--success);
+}
+
+.gap-warn {
+  background-color: rgba(245, 158, 11, 0.16);
+  color: var(--warning);
 }
 </style>

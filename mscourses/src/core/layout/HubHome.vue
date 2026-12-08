@@ -11,7 +11,12 @@
           <ShoppingCart :size="24" />
         </div>
         <div class="module-info">
-          <h2>MSCourses</h2>
+          <div class="module-top">
+            <h2>MSCourses</h2>
+            <span v-if="draftCount !== null" class="badge badge-primary">
+              {{ draftCount === 0 ? 'Brouillon vide' : `${draftCount} en brouillon` }}
+            </span>
+          </div>
           <p>Listes de courses, rayons, stock & recettes</p>
         </div>
         <ChevronRight :size="20" class="chevron" />
@@ -22,8 +27,27 @@
           <Wallet :size="24" />
         </div>
         <div class="module-info">
-          <h2>MSBudget</h2>
-          <p>Prévisionnel mensuel, enveloppes & suivi M-1</p>
+          <div class="module-top">
+            <h2>MSBudget</h2>
+            <span
+              v-if="budgetLoaded"
+              class="badge"
+              :class="
+                !currentMonthData
+                  ? 'badge-muted'
+                  : totals.actualSavings >= 0
+                    ? 'badge-success'
+                    : 'badge-danger'
+              "
+            >
+              {{
+                !currentMonthData
+                  ? 'Mois à init.'
+                  : `${totals.actualSavings >= 0 ? '+' : ''}${formatEuro(totals.actualSavings)}`
+              }}
+            </span>
+          </div>
+          <p>Prévisionnel mensuel ({{ activeProfileLabel }}) & suivi M-1</p>
         </div>
         <ChevronRight :size="20" class="chevron" />
       </router-link>
@@ -32,7 +56,36 @@
 </template>
 
 <script setup>
+import { ref, computed, onMounted } from 'vue'
 import { ShoppingCart, Wallet, ChevronRight } from 'lucide-vue-next'
+import { supabase } from '../supabase'
+import { useBudget } from '../../modules/budget/composables/useBudget'
+
+const {
+  BUDGET_PROFILES,
+  activeProfile,
+  currentMonthKey,
+  currentMonthData,
+  totals,
+  loadMonth,
+  formatEuro,
+} = useBudget()
+
+const draftCount = ref(null)
+const budgetLoaded = ref(false)
+
+const activeProfileLabel = computed(
+  () => BUDGET_PROFILES.find((p) => p.id === activeProfile.value)?.label || activeProfile.value
+)
+
+onMounted(async () => {
+  const [{ count }] = await Promise.all([
+    supabase.from('draft_list').select('*', { count: 'exact', head: true }),
+    loadMonth(currentMonthKey.value),
+  ])
+  draftCount.value = count ?? 0
+  budgetLoaded.value = true
+})
 </script>
 
 <style scoped>
@@ -100,6 +153,14 @@ import { ShoppingCart, Wallet, ChevronRight } from 'lucide-vue-next'
 
 .module-info {
   flex: 1;
+  min-width: 0;
+}
+
+.module-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .module-info h2 {
@@ -111,10 +172,39 @@ import { ShoppingCart, Wallet, ChevronRight } from 'lucide-vue-next'
 .module-info p {
   font-size: 0.8rem;
   color: var(--text-light);
-  margin-top: 2px;
+  margin-top: 3px;
+}
+
+.badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.badge-primary {
+  background-color: var(--primary-soft);
+  color: var(--primary);
+}
+
+.badge-success {
+  background-color: rgba(16, 185, 129, 0.14);
+  color: var(--success);
+}
+
+.badge-danger {
+  background-color: rgba(239, 68, 68, 0.14);
+  color: var(--danger);
+}
+
+.badge-muted {
+  background-color: var(--input-bg);
+  color: var(--text-light);
 }
 
 .chevron {
   color: var(--text-light);
+  flex-shrink: 0;
 }
 </style>

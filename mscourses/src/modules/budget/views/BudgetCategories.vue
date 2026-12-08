@@ -1,5 +1,22 @@
 <template>
   <div class="budget-page">
+    <Transition name="fade">
+      <div v-if="saveStatus" class="save-toast">{{ saveStatus }}</div>
+    </Transition>
+
+    <div class="profile-switcher">
+      <button
+        v-for="p in BUDGET_PROFILES"
+        :key="p.id"
+        type="button"
+        class="profile-btn"
+        :class="{ active: activeProfile === p.id }"
+        @click="setProfile(p.id)"
+      >
+        {{ p.label }}
+      </button>
+    </div>
+
     <div class="section-header">
       <h1>Catégories & Cibles</h1>
       <p>Définis tes montants prévus par défaut pour chaque mois</p>
@@ -83,7 +100,11 @@ import { Plus, Trash2 } from 'lucide-vue-next'
 import { useBudget } from '../composables/useBudget'
 
 const {
+  BUDGET_PROFILES,
+  activeProfile,
+  setProfile,
   categories,
+  saveStatus,
   loadCategories,
   addCategory,
   updateCategory,
@@ -152,6 +173,56 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.save-toast {
+  position: fixed;
+  top: calc(66px + env(safe-area-inset-top));
+  right: 16px;
+  z-index: 60;
+  padding: 6px 12px;
+  border-radius: 999px;
+  background-color: var(--success);
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  box-shadow: var(--shadow);
+}
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+
+.profile-switcher {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 12px;
+  background-color: var(--card-bg);
+  border: 1px solid var(--border-color);
+}
+
+.profile-btn {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: none;
+  background: transparent;
+  color: var(--text-light);
+  font-weight: 700;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.profile-btn.active {
+  background-color: var(--primary);
+  color: #ffffff;
 }
 
 .section-header h1 {

@@ -1,14 +1,29 @@
 import { ref, computed } from 'vue'
 import { supabase } from '../../../core/supabase.js'
 
+export const BUDGET_PROFILES = [
+  { id: 'matthew', label: 'Matthew' },
+  { id: 'julie', label: 'Julie' },
+]
+
+const activeProfile = ref(localStorage.getItem('msbudget_profile') || 'matthew')
 const categories = ref([])
-const months = ref([])
-const currentMonthKey = ref(new Date().toISOString().slice(0, 7)) // YYYY-MM
+const currentMonthKey = ref(new Date().toISOString().slice(0, 7))
 const currentMonthData = ref(null)
 const entries = ref([])
 const allHistory = ref([])
 const loading = ref(false)
 const errorMsg = ref('')
+const saveStatus = ref('')
+let saveTimer = null
+
+function notifySaved() {
+  saveStatus.value = 'Enregistré ✓'
+  clearTimeout(saveTimer)
+  saveTimer = setTimeout(() => {
+    saveStatus.value = ''
+  }, 1800)
+}
 
 export function formatEuro(val) {
   const num = Number(val || 0)
@@ -28,10 +43,18 @@ export function formatMonthLabel(monthKey) {
 }
 
 export function useBudget() {
+  const setProfile = async (profileId) => {
+    if (!profileId || profileId === activeProfile.value) return
+    activeProfile.value = profileId
+    localStorage.setItem('msbudget_profile', profileId)
+    await Promise.all([loadMonth(currentMonthKey.value), loadHistory()])
+  }
+
   const loadCategories = async () => {
     const { data, error } = await supabase
       .from('budget_categories')
       .select('*')
+      .eq('profile', activeProfile.value)
       .eq('is_archived', false)
       .order('type')
       .order('sort_order')
@@ -47,12 +70,14 @@ export function useBudget() {
   const addCategory = async ({ name, type, default_planned_amount }) => {
     const { error } = await supabase.from('budget_categories').insert([
       {
+        profile: activeProfile.value,
         name: name.trim(),
         type,
         default_planned_amount: Number(default_planned_amount || 0),
       },
     ])
     if (error) throw error
+    notifySaved()
     await loadCategories()
   }
 
@@ -62,6 +87,7 @@ export function useBudget() {
       .update(updates)
       .eq('id', id)
     if (error) throw error
+    notifySaved()
     await loadCategories()
   }
 
@@ -80,6 +106,7 @@ export function useBudget() {
       const { data: monthRow, error: mErr } = await supabase
         .from('budget_months')
         .select('*')
+        .eq('profile', activeProfile.value)
         .eq('month', monthKey)
         .maybeSingle()
 
@@ -111,8 +138,10 @@ export function useBudget() {
       const { error } = await supabase.rpc('init_budget_month', {
         p_month: monthKey,
         p_starting_balance: Number(startingBalance || 0),
+        p_profile: activeProfile.value,
       })
       if (error) throw error
+      notifySaved()
       await loadMonth(monthKey)
     } catch (err) {
       errorMsg.value = err.message || "Erreur lors de l'initialisation"
@@ -132,6 +161,7 @@ export function useBudget() {
 
     if (error) throw error
     currentMonthData.value = data
+    notifySaved()
   }
 
   const updateEntry = async (entryId, { planned_amount, actual_amount }) => {
@@ -148,6 +178,16 @@ export function useBudget() {
 
     const target = entries.value.find((e) => e.id === entryId)
     if (target) Object.assign(target, payload)
+    notifySaved()
+  }
+
+  const addToEntryActual = async (entryId, delta) => {
+    const numDelta = Number(delta)
+    if (!numDelta || Number.isNaN(numDelta)) return
+    const target = entries.value.find((e) => e.id === entryId)
+    if (!target) return
+    const nextTotal = Math.max(0, Math.round((Number(target.actual_amount || 0) + numDelta) * 100) / 100)
+    await updateEntry(entryId, { actual_amount: nextTotal })
   }
 
   const loadHistory = async () => {
@@ -156,7 +196,8 @@ export function useBudget() {
     try {
       const { data, error } = await supabase
         .from('budget_months')
-        .select('*, entries:budget_entries(*, category:budget_categories(name, type))')
+        .select('*, entries:budget_entries(*, category:budget_categories(id, name, type, default_planned_amount))')
+        .eq('profile', activeProfile.value)
         .order('month', { ascending: false })
         .limit(12)
 
@@ -186,6 +227,17 @@ export function useBudget() {
       }
     }
 
+    const unexpectedIncome = Number(currentMonthData.value?.unexpected_income || 0)
+    actualIncome += unexpectedIncome
+
+    const startingBalance = Number(currentMonthData.value?.starting_balance || 0)
+    const theoreticalEndingBalance = Math.round((startingBalance + actualIncome - actualExpense) * 100) / 100
+    const endingBalance = currentMonthData.value?.ending_balance
+    const balanceGap =
+      endingBalance !== null && endingBalance !== undefined
+        ? Math.round((Number(endingBalance) - theoreticalEndingBalance) * 100) / 100
+        : null
+
     return {
       plannedIncome,
       actualIncome,
@@ -193,18 +245,23 @@ export function useBudget() {
       actualExpense,
       plannedSavings: plannedIncome - plannedExpense,
       actualSavings: actualIncome - actualExpense,
+      theoreticalEndingBalance,
+      balanceGap,
     }
   })
 
   return {
+    BUDGET_PROFILES,
+    activeProfile,
+    setProfile,
     categories,
-    months,
     currentMonthKey,
     currentMonthData,
     entries,
     allHistory,
     loading,
     errorMsg,
+    saveStatus,
     totals,
     loadCategories,
     addCategory,
@@ -214,6 +271,7 @@ export function useBudget() {
     initMonth,
     updateMonthMeta,
     updateEntry,
+    addToEntryActual,
     loadHistory,
     formatEuro,
     formatMonthLabel,
