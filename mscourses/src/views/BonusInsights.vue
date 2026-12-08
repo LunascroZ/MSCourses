@@ -307,7 +307,33 @@
             </button>
           </div>
         </div>
-
+        <!-- Interrupteur Mode Anti-Gaspi (Stock) -->
+        <div
+          class="stock-switch-card"
+          :class="{ active: genConfig.useStock }"
+          @click="genConfig.useStock = !genConfig.useStock"
+        >
+          <div class="switch-texts">
+            <span class="switch-title">♻️ Utiliser mon stock actuel</span>
+            <span class="switch-sub">
+              {{
+                genConfig.useStock
+                  ? 'Activé : recettes basées sur tes placards & frigo'
+                  : 'Désactivé : découverte & nouveaux ingrédients à acheter'
+              }}
+            </span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            :aria-checked="genConfig.useStock"
+            class="ios-switch"
+            :class="{ on: genConfig.useStock }"
+          >
+            <span class="ios-thumb"></span>
+          </button>
+        </div>
+        
         <!-- Accordéon Options Avancées -->
         <div class="adv-box">
           <button
@@ -676,6 +702,7 @@ const manualForm = ref({
 const genConfig = ref({
   taste: 'Salé',
   vibe: 'Gourmande',
+  useStock: false,
   count: 15,
   maxKcal: null,
   kcalTolerance: 10,
@@ -1179,6 +1206,7 @@ const generateMoreRecipes = async () => {
         taste: genConfig.value.taste,
         vibe: genConfig.value.vibe,
         count: genConfig.value.count,
+        use_stock: genConfig.value.useStock,
         max_kcal: genConfig.value.maxKcal || null,
         kcal_tolerance: genConfig.value.kcalTolerance,
         custom_prompt: genConfig.value.customPrompt.trim(),
@@ -2175,7 +2203,73 @@ onMounted(fetchAll)
   text-align: center;
   z-index: 90;
 }
+/* Interrupteur iOS Mode Stock */
+.stock-switch-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-color);
+  background-color: var(--input-bg);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
 
+.stock-switch-card.active {
+  border-color: var(--success);
+  background-color: rgba(16, 185, 129, 0.1);
+}
+
+.switch-texts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.switch-title {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+.switch-sub {
+  font-size: 0.7rem;
+  color: var(--text-light);
+  line-height: 1.3;
+}
+
+.ios-switch {
+  width: 46px;
+  height: 26px;
+  border-radius: 999px;
+  border: none;
+  background-color: var(--border-color);
+  padding: 3px;
+  position: relative;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.ios-switch.on {
+  background-color: var(--success);
+}
+
+.ios-thumb {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background-color: #ffffff;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.25);
+  transition: transform 0.2s ease;
+}
+
+.ios-switch.on .ios-thumb {
+  transform: translateX(20px);
+}
 .toast-banner.success { background-color: var(--success); }
 .toast-banner.error { background-color: var(--danger); }
 </style>
