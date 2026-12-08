@@ -42,6 +42,15 @@
 
     <!-- Dashboard du mois actif -->
     <template v-else>
+    <div v-if="missingCategoriesCount > 0" class="card sync-banner">
+        <span>
+          {{ missingCategoriesCount }} nouvelle{{ missingCategoriesCount > 1 ? 's' : '' }}
+          catégorie{{ missingCategoriesCount > 1 ? 's' : '' }} à ajouter à ce mois.
+        </span>
+        <button type="button" class="btn-sync" @click="handleSyncCategories">
+          Synchroniser
+        </button>
+      </div>
       <!-- Cartes KPI -->
       <div class="kpi-grid">
         <div class="card kpi-card">
@@ -213,6 +222,15 @@ const shiftMonth = (delta) => {
 
 const handleInitMonth = () => {
   initMonth(currentMonthKey.value, initBalance.value)
+}
+const missingCategoriesCount = computed(() => {
+  if (!currentMonthData.value) return 0
+  const existingIds = new Set(entries.value.map((e) => e.category_id))
+  return categories.value.filter((c) => !existingIds.has(c.id)).length
+})
+
+const handleSyncCategories = () => {
+  initMonth(currentMonthKey.value, currentMonthData.value?.starting_balance ?? 0)
 }
 
 const getProgressWidth = (entry) => {
@@ -518,5 +536,26 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8px;
+}
+.sync-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.84rem;
+  border-color: var(--primary);
+  background-color: var(--primary-soft);
+}
+
+.btn-sync {
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: none;
+  background-color: var(--primary);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 0.8rem;
+  cursor: pointer;
+  flex-shrink: 0;
 }
 </style>
